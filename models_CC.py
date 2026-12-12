@@ -11,6 +11,10 @@ import copy
 
 # from load_clsmodel import device
 from load_clsmodel import Pretrained_model
+from clip_features import encode_image_with_patches
+
+# Classifier weights released by the authors (Hugging Face: lcybuaa/PromptCC).
+DEFAULT_CLS_MODEL_PATH = './checkpoints/classification_model/cls_model.pth.tar'
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 def _get_clones(module, N):
@@ -66,13 +70,16 @@ class CrossTransformer(nn.Module):
 
 class Image_Encoder(nn.Module):
 
-    def __init__(self, clip_model_type, len_change_emmbed, clip_feat_dim, h=7, w=7, gpt_dim=768, n_head=8, n_layers=3, prompt_len=10, uni_prompt_1_len=0):
+    def __init__(self, clip_model_type, len_change_emmbed, clip_feat_dim, h=7, w=7, gpt_dim=768, n_head=8, n_layers=3, prompt_len=10, uni_prompt_1_len=0,
+                 cls_model_path=DEFAULT_CLS_MODEL_PATH):
 
         super(Image_Encoder, self).__init__()
 
         self.clip_model, preprocess = clip.load(clip_model_type, device=device, jit=False)
         self.clip_model = self.clip_model.to(dtype=torch.float32)
-        self.clip_model_cls, preprocess_cls = clip.load('ViT-B/32', device=device, jit=False)
+        # The original code also loaded a second CLIP (clip_model_cls) and a GPT-2
+        # (gpt_encoderimg) here that are never used. The authors' released model has
+        # neither, so they are left out (about 270M unused parameters).
         self.prompt_len = prompt_len
         self.uni_prompt_1_len = uni_prompt_1_len
         d_model = gpt_dim
@@ -123,17 +130,17 @@ class Image_Encoder(nn.Module):
         gpt2_type = 'gpt2'
         # gpt2_type = r'C:\Users\lcy\.cache\huggingface\hub\models--gpt2\snapshots\e7da7f221d5bf496a48136c0cd264e630fe9fcc8'
         self.tokenizer = GPT2Tokenizer.from_pretrained(gpt2_type)
-        self.gpt_encoderimg = GPT2LMHeadModel.from_pretrained(gpt2_type)
 
         # cls_model
         self.classification_module = Pretrained_model(decoder_mode='gpt2', finetune_gpt2=False,
                                          img_feature_h=7,
                                          img_feature_w=7)
 
-        model_path = './checkpoints/classification_model/cls_model.pth.tar'
-        checkpoint = torch.load(model_path, map_location=device)
-        model = checkpoint['model_state_dict()']
-        self.classification_module.load_state_dict(model)
+        # cls_model_path=None leaves the classifier for a PromptCC checkpoint to fill in.
+        if cls_model_path is not None:
+            # The authors' file stores the weights under the key 'model_state_dict()'.
+            checkpoint = torch.load(cls_model_path, map_location=device, weights_only=False)
+            self.classification_module.load_state_dict(checkpoint['model_state_dict()'])
         self.classification_module.eval()
 
     def position_embedding_2D_func(self, img_feat_A, img_feat_B):
@@ -188,8 +195,8 @@ class Image_Encoder(nn.Module):
     def forward(self, changeflag, ori_img):
         img_A = ori_img[:, 0, ...]
         img_B = ori_img[:, 1, ...]
-        clip_emb_A, img_feat_A = self.clip_model.encode_image(img_A)
-        clip_emb_B, img_feat_B = self.clip_model.encode_image(img_B)
+        clip_emb_A, img_feat_A = encode_image_with_patches(self.clip_model, img_A)
+        clip_emb_B, img_feat_B = encode_image_with_patches(self.clip_model, img_B)
         clip_emb_A, img_feat_A = clip_emb_A.to(dtype=torch.float32), img_feat_A.to(dtype=torch.float32)
         clip_emb_B, img_feat_B = clip_emb_B.to(dtype=torch.float32), img_feat_B.to(dtype=torch.float32)
         featuremap = torch.cat([img_feat_A.unsqueeze(1), img_feat_B.unsqueeze(1)], dim=1)
@@ -247,7 +254,8 @@ class Image_Encoder(nn.Module):
 
 class LEVIR_CC_CaptionModel(nn.Module):
     def __init__(self, encoder_mode, decoder_mode, prompt_len, uni_prompt_1_len, len_change_emmbed,
-                 img_feature_dim, img_feature_h, img_feature_w, num_layers):
+                 img_feature_dim, img_feature_h, img_feature_w, num_layers,
+                 cls_model_path=DEFAULT_CLS_MODEL_PATH):
         super(LEVIR_CC_CaptionModel, self).__init__()
 
         self.decoder_mode = decoder_mode
@@ -271,7 +279,8 @@ class LEVIR_CC_CaptionModel(nn.Module):
                                            len_change_emmbed=len_change_emmbed, clip_feat_dim=img_feature_dim,
                                            h=img_feature_h, w=img_feature_w,
                                             gpt_dim=self.gpt_embedding_size,
-                                            n_layers=num_layers, prompt_len=prompt_len, uni_prompt_1_len=uni_prompt_1_len)
+                                            n_layers=num_layers, prompt_len=prompt_len, uni_prompt_1_len=uni_prompt_1_len,
+                                            cls_model_path=cls_model_path)
 
         d_model = self.gpt_embedding_size
         encoder_self_layer = nn.TransformerEncoderLayer(d_model, 8, dim_feedforward=int(2 * d_model))
