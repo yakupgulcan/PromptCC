@@ -19,9 +19,10 @@ class Meteor:
     def __init__(self):
         self.lock = threading.Lock()
         self.meteor_p = None
-        resource = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'paraphrase-en.gz')
-        if not os.path.isfile(resource):
-            raise FileNotFoundError('METEOR resource missing: ' + resource)
+        here = os.path.dirname(os.path.abspath(__file__))
+        for required in (os.path.join(here, METEOR_JAR), os.path.join(here, 'data', 'paraphrase-en.gz')):
+            if not os.path.isfile(required):
+                raise FileNotFoundError('METEOR file missing: ' + required)
         self.env = os.environ.copy()
         self.env['LC_ALL'] = 'en_US.UTF_8'
         # Reserve stdout for METEOR's protocol; JVM diagnostics belong on stderr.
@@ -49,8 +50,7 @@ class Meteor:
                 eval_line += ' ||| {}'.format(stat)
 
             # Flush explicitly: line buffering is not guaranteed for Windows pipes.
-            self.meteor_p.stdin.write(eval_line + '\n')
-            self.meteor_p.stdin.flush()
+            self._write_line(eval_line)
 
             # Collect segment scores
             for i in range(len(res)):
@@ -72,17 +72,27 @@ class Meteor:
             return ' '.join(text.replace('|||', ' ').split()) or 'empty'
         score_line = ' ||| '.join(('SCORE', ' ||| '.join(clean(r) for r in reference_list),
                                    clean(hypothesis_str)))
-        self.meteor_p.stdin.write(score_line + '\n')
-        self.meteor_p.stdin.flush()
+        self._write_line(score_line)
         return self._read_line()
+
+    def _write_line(self, line):
+        try:
+            self.meteor_p.stdin.write(line + '\n')
+            self.meteor_p.stdin.flush()
+        except OSError:  # BrokenPipeError on Linux, EINVAL on Windows
+            self._process_stopped()
 
     def _read_line(self):
         line = self.meteor_p.stdout.readline()
         if not line:
-            self.meteor_p.wait()
-            error = self.meteor_p.stderr.read().strip()
-            raise RuntimeError('METEOR Java process stopped: ' + error)
+            self._process_stopped()
         return line.strip()
+
+    def _process_stopped(self):
+        # Report Java's own error instead of the pipe error it causes.
+        returncode = self.meteor_p.wait()
+        error = self.meteor_p.stderr.read().strip()
+        raise RuntimeError('METEOR Java process stopped (exit code {}): {}'.format(returncode, error))
 
     def close(self):
         with self.lock:
@@ -91,7 +101,10 @@ class Meteor:
                     self.meteor_p.kill()
                 self.meteor_p.wait()
                 for stream in (self.meteor_p.stdin, self.meteor_p.stdout, self.meteor_p.stderr):
-                    stream.close()
+                    try:
+                        stream.close()
+                    except OSError:  # stdin of a process that already stopped
+                        pass
                 self.meteor_p = None
 
     def __del__(self):
