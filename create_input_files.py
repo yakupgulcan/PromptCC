@@ -17,7 +17,7 @@ import argparse, random
 
 
 def create_input_files(args,dataset, karpathy_json_path, image_folder, captions_per_image, min_word_freq, output_folder,
-                       max_len=100):
+                       max_len=100, data_seed=123, splits=('TRAIN', 'VAL', 'TEST')):
     """
     Creates input files for training, validation, and test data.
 
@@ -91,12 +91,14 @@ def create_input_files(args,dataset, karpathy_json_path, image_folder, captions_
     base_filename = dataset + '_' + str(captions_per_image) + '_cap_per_img'
 
     # Sample captions for each image, save images to HDF5 file, and captions and their lengths to JSON files
-    seed(123)
-    device = torch.device('cuda:0')
+    seed(data_seed)  # the original fixed 123
 
     for impaths, imcaps, imchangeflag, split in [(train_image_paths, train_image_captions, train_image_changeflag, 'TRAIN'),
                                    (val_image_paths, val_image_captions, val_image_changeflag, 'VAL'),
                                    (test_image_paths, test_image_captions, test_image_changeflag, 'TEST')]:
+        # Captions are sampled from one random stream over all splits in this order,
+        # so a skipped split still draws its samples (keeps the others reproducible).
+        write = split in splits
 
         out_path = os.path.join(output_folder, split +'_' + base_filename + '.pkl')
 
@@ -123,10 +125,13 @@ def create_input_files(args,dataset, karpathy_json_path, image_folder, captions_
             assert len(captions) == captions_per_image
 
             # Read images
+            if not write:
+                continue
             if dataset =='LEVIR_CC':
                 ori_img_A = io.imread(impaths[i][0])
                 ori_img_B = io.imread(impaths[i][1])
-                images = {'ori_img': [ori_img_A, ori_img_B], 'changeflag': imchangeflag[i]}
+                images = {'ori_img': [ori_img_A, ori_img_B], 'changeflag': imchangeflag[i],
+                          'filename': os.path.basename(impaths[i][0])}
             else:
                 print("Error")
 
@@ -139,25 +144,39 @@ def create_input_files(args,dataset, karpathy_json_path, image_folder, captions_
                 enc_captions.append(enc_c)
                 caplens.append(c_len)
 
+        if not write:
+            continue
         # Sanity check
         assert len(feature_list) * captions_per_image == len(enc_captions) == len(caplens)
 
         with open(out_path, 'wb') as f:
             pickle.dump({"images": feature_list, "captions": enc_captions, 'caplens': caplens}, f)
 
+    with open(os.path.join(output_folder, 'preprocessing_config.json'), 'w') as f:
+        json.dump({'captions': karpathy_json_path, 'images': image_folder,
+                   'captions_per_image': captions_per_image, 'seed': data_seed,
+                   'splits': list(splits)}, f, indent=2)
+
 if __name__ == '__main__':
 
     print('create_input_files START at: ', time.strftime("%m-%d  %H : %M : %S", time.localtime(time.time())))
     parser = argparse.ArgumentParser()
-    parser.add_argument('--clip_model_type', default="ViT-B/32", choices=('RN50', 'RN101', 'RN50x4', 'ViT-B/32'))
+    parser.add_argument('--captions', default='./data/LEVIR_CC/LevirCCcaptions_v1.json',
+                        help='captions JSON with change flags (the repository copy).')
+    parser.add_argument('--images', default='./data/LEVIR_CC/images', help='folder with train|val|test/A|B.')
+    parser.add_argument('--output_folder', default='./data/LEVIR_CC')
+    parser.add_argument('--seed', type=int, default=123, help='caption sampling seed (original: 123).')
+    parser.add_argument('--splits', nargs='+', default=['TRAIN', 'VAL', 'TEST'], choices=['TRAIN', 'VAL', 'TEST'],
+                        help='data files to write.')
     args = parser.parse_args()
 
+    os.makedirs(args.output_folder, exist_ok=True)
     create_input_files(args, dataset='LEVIR_CC',
-                       karpathy_json_path=r'./data/LEVIR_CC/LevirCCcaptions_v1.json',
-                       image_folder=r'./data/LEVIR_CC/images',
+                       karpathy_json_path=args.captions,
+                       image_folder=args.images,
                        captions_per_image=5,
                        min_word_freq=5,
-                       output_folder=r'./data/LEVIR_CC',
-                       max_len=50)
+                       output_folder=args.output_folder,
+                       max_len=50, data_seed=args.seed, splits=tuple(args.splits))
 
     print('create_input_files END at: ', time.strftime("%m-%d  %H : %M : %S", time.localtime(time.time())))
