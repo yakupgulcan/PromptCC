@@ -67,36 +67,24 @@ def clip_gradient(optimizer, grad_clip):
                 param.grad.data.clamp_(-grad_clip, grad_clip)
 
 
-def save_checkpoint(args, checkpoint_name, epoch, epochs_since_improvement, model_GPT,
-                        model_GPT_optimizer, bleu4, is_best):
+def save_checkpoint(args, checkpoint_name, state, is_best, drive_store=None):
     """
-    Saves model checkpoint.
+    Saves the latest training checkpoint and updates the best checkpoint on improvement.
+    Only these two files are kept (the original wrote one file per epoch).
 
-    :param data_name: base name of processed dataset
-    :param epoch: epoch number
-    :param epochs_since_improvement: number of epochs since last improvement in BLEU-4 score
-    :param encoder: encoder model
-    :param decoder: decoder model
-    :param encoder_optimizer: optimizer to update encoder's weights, if fine-tuning
-    :param decoder_optimizer: optimizer to update decoder's weights
-    :param bleu4: validation BLEU-4 score for this epoch
+    :param checkpoint_name: used in the file names checkpoint_<name>.pth.tar and BEST_checkpoint_<name>.pth.tar
+    :param state: weights-only training state (see train.py)
     :param is_best: is this checkpoint the best so far?
+    :param drive_store: optional verified Drive checkpoint uploader
     """
-    state = {'epoch': epoch,
-             'epochs_since_improvement': epochs_since_improvement,
-             'bleu-4': bleu4,
-             'model_GPT': model_GPT,
-             'model_GPT_optimizer': model_GPT_optimizer,
-             }
     filename = 'checkpoint_' + checkpoint_name + '.pth.tar'
-    path = args.savepath #'./models_checkpoint/mymodel/3-times/'
-    if os.path.exists(path)==False:
-        os.makedirs(path)
-        # If this checkpoint is the best so far, store a copy so it doesn't get overwritten by a worse checkpoint
-    if is_best:
-        torch.save(state, os.path.join(path, 'BEST_' + filename))
-
-    torch.save(state, os.path.join(path, 'checkpoint_' +'_epoch_'+str(epoch) + '.pth.tar'))
+    path = args.savepath
+    os.makedirs(path, exist_ok=True)
+    names = [filename] + (['BEST_' + filename] if is_best else [])
+    for name in names:
+        torch.save(state, os.path.join(path, name))
+        if drive_store is not None:
+            drive_store.upload(os.path.join(path, name))
 
 
 class AverageMeter(object):

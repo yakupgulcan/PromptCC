@@ -25,7 +25,9 @@ class CaptionDataset(Dataset):
         self.dataset_name = dataset_name
         assert self.split in {'TRAIN', 'VAL', 'TEST'}
 
+        # Only the image preprocessing is needed; clip.load is how the original obtains it.
         clip_model, self.preprocess = clip.load(clip_model_type, device='cpu', jit=False)
+        del clip_model
 
         #
         clip_model_name = clip_model_type.replace('/', '_')
@@ -113,5 +115,20 @@ class CaptionDataset(Dataset):
 
     def __len__(self):
         return self.dataset_size
+
+    def pair_name(self, pair):
+        """Image file name of a pair, when the data file records it (newer files do)."""
+        return self.imgs[pair].get('filename')
+
+
+def one_item_per_pair(dataset):
+    """One item per image pair: the 5th caption row, which the original evaluation used.
+
+    Each pair has five rows (one per caption) with the same images and the same five
+    references. The original evaluation iterated over all rows and kept those with
+    (i + 1) % 5 == 0; this subset gives exactly those items without loading the others.
+    """
+    from torch.utils.data import Subset
+    return Subset(dataset, range(dataset.cpi - 1, len(dataset), dataset.cpi))
 
 
