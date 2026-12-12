@@ -48,11 +48,11 @@ Changes to the original code:
 - The installed CLIP package no longer has to be edited. `clip_features.py` computes the patch tokens that the original instructions patched into `VisionTransformer.forward` ([issue #3](https://github.com/Chen-Yang-Liu/PromptCC/issues/3)).
 - Checkpoints store the trained weights and the model settings, without the CLIP and GPT-2 weights that are loaded from their public versions (about 1.3 GB instead of 3.3 GB). Only the latest and the best checkpoint are kept. The authors' released checkpoint is a pickled model; `convert_legacy_checkpoint.py` converts it once, in an environment with the original library versions.
 - The model no longer loads a second CLIP and a second GPT-2 that the original code created but never used; the authors' released model does not contain them either.
-- `train.py` adds a seed, resuming, and options for the number of epochs, the early-stopping patience (`--stop_criteria`) and gradient accumulation (`--accum_steps`). The defaults are those of the original code.
+- `train.py` adds a seed, resuming, and options for the number of epochs, the early-stopping patience (`--stop_criteria`, 0 disables early stopping) and gradient accumulation (`--accum_steps`). The defaults are those of the original code.
 - Validation after each epoch runs only with the classifier's predicted change flag. The original also ran a pass with the real flag whose scores were not used; early stopping is unchanged.
 - `eval2.py` evaluates one checkpoint (`--checkpoint`), selects the flag modes (`--flag_modes real predicted`) and writes scores and captions (`--results_dir`).
 - `create_input_files.py` takes the dataset paths, the caption sampling seed and the splits as options.
-- METEOR: the Java process output is flushed and JVM diagnostics are kept off the protocol, which the original wrapper needs on Windows.
+- METEOR: the Java process output is flushed and JVM diagnostics are kept off the protocol, which the original wrapper needs on Windows. If Java stops, its own error is reported. `meteor-1.5.jar` is now in the repository; the original `.gitignore` excluded it.
 
 Training, evaluation and captioning have been checked in the following environments:
 

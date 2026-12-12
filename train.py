@@ -101,6 +101,8 @@ def train(args, train_loader, Caption_model, Caption_model_optimizer, Caption_mo
 
 
 def main(args):
+    if args.stop_criteria < 0:
+        raise ValueError('--stop_criteria must be non-negative (0 disables early stopping).')
     print(time.strftime("%m-%d  %H : %M : %S", time.localtime(time.time())))
     configure_randomness(args.seed, args.deterministic)
 
@@ -167,7 +169,7 @@ def main(args):
 
     for epoch in range(start_epoch, args.epochs):
         # Stop after stop_criteria epochs without improvement; decay the learning rate every 3.
-        if epochs_since_improvement >= args.stop_criteria:
+        if args.stop_criteria and epochs_since_improvement >= args.stop_criteria:
             print("the model has not improved in the last {} epochs".format(args.stop_criteria))
             break
         if epochs_since_improvement > 0 and epochs_since_improvement % 3 == 0:
@@ -238,7 +240,8 @@ if __name__ == '__main__':
     parser.add_argument('--epochs', type=int, default=40,
                         help='total epoch target, including completed epochs when resuming (subject to early stopping).')
     parser.add_argument('--stop_criteria', type=int, default=12,
-                        help='stop after this many epochs without validation BLEU-4 improvement (paper: 10).')
+                        help='stop after this many epochs without validation BLEU-4 improvement; '
+                             '0 disables early stopping (paper: 10).')
     parser.add_argument('--batch_size', type=int, default=16, help='batch_size')
     parser.add_argument('--accum_steps', type=int, default=3,
                         help='batches per optimizer step (gradient accumulation; original: 3).')
