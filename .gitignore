@@ -2,3 +2,7 @@
 *.pyc
 *.pkl
 *.jar
+__pycache__/
+eval_results/
+runs/
+*.download
