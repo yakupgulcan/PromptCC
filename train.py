@@ -10,7 +10,7 @@ from torch.nn import functional as F
 from torch.optim.lr_scheduler import StepLR
 from transformers import GPT2Tokenizer
 
-from checkpoints import FORMAT_VERSION, build_model, load_saved_weights, model_settings, prefix_length, \
+from checkpoints import FORMAT_VERSION, build_model, complete_settings, load_saved_weights, model_settings, prefix_length, \
     read_checkpoint, saved_weights
 from datasets import CaptionDataset, one_item_per_pair
 from eval2 import evaluate
@@ -136,7 +136,7 @@ def main(args):
         if 'optimizer' not in checkpoint:
             raise ValueError('This checkpoint holds no training state (e.g. a converted release checkpoint); '
                              'it can be evaluated, but training cannot resume from it.')
-        if checkpoint['model_settings'] != settings:
+        if complete_settings(checkpoint['model_settings']) != settings:
             raise ValueError(f"Model settings differ from the checkpoint: {checkpoint['model_settings']}")
         load_saved_weights(Caption_model, checkpoint['model'], settings)
         Caption_model_optimizer.load_state_dict(checkpoint['optimizer'])
@@ -235,6 +235,9 @@ if __name__ == '__main__':
     parser.add_argument('--len_change_emmbed', type=int, default=1)
     parser.add_argument('--num_layers', type=int, default=23, help="tens digit: layers of the first transformer "
                                                                    "encoder; ones digit: layers of the second")
+    parser.add_argument('--harmonic_alpha', type=float, default=0.0,
+                        help='harmonic smoothing of the CLIP patch features of the caption branch on a shared '
+                             'graph (the classifier sees unsmoothed features); 0 disables it.')
 
     # Training parameters
     parser.add_argument('--epochs', type=int, default=40,

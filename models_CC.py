@@ -12,6 +12,7 @@ import copy
 # from load_clsmodel import device
 from load_clsmodel import Pretrained_model
 from clip_features import encode_image_with_patches
+from harmonic import harmonic_smooth
 
 # Classifier weights released by the authors (Hugging Face: lcybuaa/PromptCC).
 DEFAULT_CLS_MODEL_PATH = './checkpoints/classification_model/cls_model.pth.tar'
@@ -71,9 +72,11 @@ class CrossTransformer(nn.Module):
 class Image_Encoder(nn.Module):
 
     def __init__(self, clip_model_type, len_change_emmbed, clip_feat_dim, h=7, w=7, gpt_dim=768, n_head=8, n_layers=3, prompt_len=10, uni_prompt_1_len=0,
-                 cls_model_path=DEFAULT_CLS_MODEL_PATH):
+                 cls_model_path=DEFAULT_CLS_MODEL_PATH, harmonic_alpha=0.0):
 
         super(Image_Encoder, self).__init__()
+        self.h, self.w = h, w
+        self.harmonic_alpha = harmonic_alpha
 
         self.clip_model, preprocess = clip.load(clip_model_type, device=device, jit=False)
         self.clip_model = self.clip_model.to(dtype=torch.float32)
@@ -192,6 +195,16 @@ class Image_Encoder(nn.Module):
         img_refine = conc_A[:, 1:, :]  # NLD
         return cls_A, img_refine
 
+    def harmonic_smooth_patches(self, feat_A, feat_B):
+        """Smooth two (batch, h*w, dim) patch sequences on their h x w grid; alpha=0 returns them."""
+        if self.harmonic_alpha == 0:
+            return feat_A, feat_B
+        batch, length, dim = feat_A.shape
+        # CLIP orders the patches row by row, so the sequence reshapes to the image grid.
+        grid = lambda feat: feat.transpose(1, 2).reshape(batch, dim, self.h, self.w)
+        smooth_A, smooth_B = harmonic_smooth(grid(feat_A), grid(feat_B), self.harmonic_alpha)
+        return smooth_A.flatten(2).transpose(1, 2), smooth_B.flatten(2).transpose(1, 2)
+
     def forward(self, changeflag, ori_img):
         img_A = ori_img[:, 0, ...]
         img_B = ori_img[:, 1, ...]
@@ -204,6 +217,10 @@ class Image_Encoder(nn.Module):
         # GT changeflag or preflag for training
         preflag = self.classification_module.Classifier(0, featuremap)
         # changeflag = torch.argmax(preflag, 1)
+
+        # Harmonic smoothing of the caption branch only: the frozen classifier above keeps
+        # the features it was trained on.
+        img_feat_A, img_feat_B = self.harmonic_smooth_patches(img_feat_A, img_feat_B)
 
         if self.clip_feat_dim != self.d_model:
             img_feat_A = self.projection(img_feat_A)  # (N,L,768)
@@ -255,7 +272,7 @@ class Image_Encoder(nn.Module):
 class LEVIR_CC_CaptionModel(nn.Module):
     def __init__(self, encoder_mode, decoder_mode, prompt_len, uni_prompt_1_len, len_change_emmbed,
                  img_feature_dim, img_feature_h, img_feature_w, num_layers,
-                 cls_model_path=DEFAULT_CLS_MODEL_PATH):
+                 cls_model_path=DEFAULT_CLS_MODEL_PATH, harmonic_alpha=0.0):
         super(LEVIR_CC_CaptionModel, self).__init__()
 
         self.decoder_mode = decoder_mode
@@ -280,7 +297,7 @@ class LEVIR_CC_CaptionModel(nn.Module):
                                            h=img_feature_h, w=img_feature_w,
                                             gpt_dim=self.gpt_embedding_size,
                                             n_layers=num_layers, prompt_len=prompt_len, uni_prompt_1_len=uni_prompt_1_len,
-                                            cls_model_path=cls_model_path)
+                                            cls_model_path=cls_model_path, harmonic_alpha=harmonic_alpha)
 
         d_model = self.gpt_embedding_size
         encoder_self_layer = nn.TransformerEncoderLayer(d_model, 8, dim_feedforward=int(2 * d_model))

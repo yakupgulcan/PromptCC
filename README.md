@@ -99,6 +99,7 @@ Notes:
 - To resume, set `RESUME_CHECKPOINT` to the Drive path of an earlier `checkpoint_*.pth.tar` and `TOTAL_EPOCHS` to the total target. Random-number states are not restored, so a resumed run is not identical to an uninterrupted one.
 - To only evaluate a checkpoint, set `RUN_TRAINING = False` and `EVAL_CHECKPOINT`.
 - New `train.py` options can be passed through `EXTRA_TRAIN_ARGS` without editing the notebook.
+- `HARMONIC_ALPHA` (`--harmonic_alpha`) smooths the two images' CLIP patch features on one shared 8-neighbour graph (`harmonic.py`): `(I + alpha*L) S = F`. Only the caption branch is smoothed; the frozen classifier still sees the original features, so its change flags do not change. `0` is the unchanged baseline. The graph has 7x7 nodes. The value is stored in the checkpoint, so evaluation needs no extra option, and checkpoints written before the option load as `0`.
 
 ### Development workflow
 - `main` always holds a working baseline. Results that are reported come from a tag or commit on GitHub, never from uncommitted code (`run.json` records `uncommitted_changes`).

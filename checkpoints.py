@@ -14,7 +14,9 @@ import torch
 
 FORMAT_VERSION = 1
 MODEL_SETTINGS = ('clip_model_type', 'decoder_mode', 'prompt_len', 'uni_prompt_1_len',
-                  'len_change_emmbed', 'num_layers', 'finetune_gpt2')
+                  'len_change_emmbed', 'num_layers', 'finetune_gpt2', 'harmonic_alpha')
+# Settings added after the first checkpoints were written, with the value those checkpoints had.
+LATER_SETTINGS = {'harmonic_alpha': 0.0}
 
 # Pretrained modules that are rebuilt from public weights instead of being saved.
 FROZEN_PRETRAINED = ('Image_Encoder.clip_model.',)
@@ -26,6 +28,11 @@ CLIP_FEATURES = {'ViT-B/32': (768, 7), 'ViT-B/16': (768, 14)}
 
 def model_settings(args):
     return {name: getattr(args, name) for name in MODEL_SETTINGS}
+
+
+def complete_settings(settings):
+    """Settings of an older checkpoint with the values it implicitly had for later settings."""
+    return {**LATER_SETTINGS, **settings}
 
 
 def prefix_length(settings):
@@ -41,6 +48,7 @@ def build_model(settings, cls_model_path=None):
     """
     from models_CC import LEVIR_CC_CaptionModel
 
+    settings = complete_settings(settings)
     feature_dim, grid = CLIP_FEATURES[settings['clip_model_type']]
     model = LEVIR_CC_CaptionModel(encoder_mode=settings['clip_model_type'],
                                   decoder_mode=settings['decoder_mode'],
@@ -48,7 +56,8 @@ def build_model(settings, cls_model_path=None):
                                   uni_prompt_1_len=settings['uni_prompt_1_len'],
                                   len_change_emmbed=settings['len_change_emmbed'],
                                   img_feature_dim=feature_dim, img_feature_h=grid, img_feature_w=grid,
-                                  num_layers=settings['num_layers'], cls_model_path=cls_model_path)
+                                  num_layers=settings['num_layers'], cls_model_path=cls_model_path,
+                                  harmonic_alpha=settings['harmonic_alpha'])
     model.set_finetune(settings['finetune_gpt2'])
     return model
 

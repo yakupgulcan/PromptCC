@@ -18,12 +18,13 @@ import argparse
 
 import torch
 
-from checkpoints import (FORMAT_VERSION, MODEL_SETTINGS, build_model, excluded_prefixes,
+from checkpoints import (FORMAT_VERSION, LATER_SETTINGS, MODEL_SETTINGS, build_model, excluded_prefixes,
                          saved_weights, load_saved_weights)
 
 
 def main(args):
-    settings = {name: getattr(args, name) for name in MODEL_SETTINGS}
+    # The released model predates the later settings, so it has their baseline values.
+    settings = {name: getattr(args, name, LATER_SETTINGS.get(name)) for name in MODEL_SETTINGS}
     legacy = torch.load(args.source, map_location='cpu')
     old_model = legacy['model_GPT']
     old_state = {name: value.cpu() for name, value in old_model.state_dict().items()}
