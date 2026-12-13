@@ -46,7 +46,7 @@ This fork updates the original code for current Python, PyTorch and transformers
 
 Changes to the original code:
 - The installed CLIP package no longer has to be edited. `clip_features.py` computes the patch tokens that the original instructions patched into `VisionTransformer.forward` ([issue #3](https://github.com/Chen-Yang-Liu/PromptCC/issues/3)).
-- Checkpoints store the trained weights and the model settings, without the CLIP and GPT-2 weights that are loaded from their public versions (about 1.3 GB instead of 3.3 GB). Only the latest and the best checkpoint are kept. The authors' released checkpoint is a pickled model; `convert_legacy_checkpoint.py` converts it once, in an environment with the original library versions.
+- Checkpoints store the trained weights and the model settings, without the CLIP and GPT-2 weights that are loaded from their public versions (about 2.2 GB with the optimizer state, 1.3 GB without it, instead of 3.3 GB). Only the latest and the best checkpoint are kept. The authors' released checkpoint is a pickled model; `convert_legacy_checkpoint.py` converts it once, in an environment with the original library versions.
 - The model no longer loads a second CLIP and a second GPT-2 that the original code created but never used; the authors' released model does not contain them either.
 - `train.py` adds a seed, resuming, and options for the number of epochs, the early-stopping patience (`--stop_criteria`, 0 disables early stopping) and gradient accumulation (`--accum_steps`). The defaults are those of the original code.
 - Validation after each epoch runs only with the classifier's predicted change flag. The original also ran a pass with the real flag whose scores were not used; early stopping is unchanged.
@@ -58,10 +58,11 @@ Training, evaluation and captioning have been checked in the following environme
 
 | Environment | Python | PyTorch | transformers | PyTorch CUDA build | GPU | Checked |
 | --- | --- | --- | --- | --- | --- | --- |
+| Google Colab (December 2026) | 3.13.18 | 2.14.1+cu130 | 5.24.1 | 13.0 | NVIDIA L4 | one training epoch with validation, Drive checkpoint upload, test-set evaluation and captioning |
 | Local Windows virtual environment (December 2026) | 3.13.13 | 2.11.0+cu128 | 5.27.1 | 12.8 | NVIDIA RTX 3060 Laptop | unit tests; test-set evaluation of the released model; training, resume and captioning on a small subset |
 | Original requirements, local Windows | 3.9.25 | 1.12.1+cu113 | 4.10.3 | 11.3 | NVIDIA RTX 3060 Laptop | test-set evaluation of the released model; checkpoint conversion |
 
-Google Colab has not been checked yet; its runs record their environment in `run.json` and `packages.txt`.
+On a Colab L4 with the default settings (batch size 16), one epoch takes about 23 minutes: 16 minutes of training, 4 minutes of validation and the checkpoint upload. Evaluating the test set with both flag modes takes about 12 minutes. After one epoch the test scores with the predicted flag were BLEU-4 58.29 and CIDEr-D 122.12, and the classifier accuracy matched the released model (91.60%), as expected for a frozen classifier.
 
 The CUDA version refers to the PyTorch build, not the installed NVIDIA driver. `requirements.txt` gives lower bounds; each Colab run's `packages.txt` records the exact versions used.
 
