@@ -42,62 +42,109 @@ For more information, please see our published paper in [[IEEE](https://ieeexplo
 
 
 ### Installation and Dependencies
-```python
-git clone https://github.com/Chen-Yang-Liu/PromptCC.git
+This fork updates the original code for current Python, PyTorch and transformers, and adds a Colab training notebook.
+
+Changes to the original code:
+- The installed CLIP package no longer has to be edited. `clip_features.py` computes the patch tokens that the original instructions patched into `VisionTransformer.forward` ([issue #3](https://github.com/Chen-Yang-Liu/PromptCC/issues/3)).
+- Checkpoints store the trained weights and the model settings, without the CLIP and GPT-2 weights that are loaded from their public versions (about 2.2 GB with the optimizer state, 1.3 GB without it, instead of 3.3 GB). Only the latest and the best checkpoint are kept. The authors' released checkpoint is a pickled model; `convert_legacy_checkpoint.py` converts it once, in an environment with the original library versions.
+- The model no longer loads a second CLIP and a second GPT-2 that the original code created but never used; the authors' released model does not contain them either.
+- `train.py` adds a seed, resuming, and options for the number of epochs, the early-stopping patience (`--stop_criteria`, 0 disables early stopping) and gradient accumulation (`--accum_steps`). The defaults are those of the original code.
+- Validation after each epoch runs only with the classifier's predicted change flag. The original also ran a pass with the real flag whose scores were not used; early stopping is unchanged.
+- `eval2.py` evaluates one checkpoint (`--checkpoint`), selects the flag modes (`--flag_modes real predicted`) and writes scores and captions (`--results_dir`).
+- `create_input_files.py` takes the dataset paths, the caption sampling seed and the splits as options.
+- METEOR: the Java process output is flushed and JVM diagnostics are kept off the protocol, which the original wrapper needs on Windows. If Java stops, its own error is reported. `meteor-1.5.jar` is now in the repository; the original `.gitignore` excluded it.
+
+Training, evaluation and captioning have been checked in the following environments:
+
+| Environment | Python | PyTorch | transformers | PyTorch CUDA build | GPU | Checked |
+| --- | --- | --- | --- | --- | --- | --- |
+| Google Colab (December 2026) | 3.13.18 | 2.14.1+cu130 | 5.24.1 | 13.0 | NVIDIA L4 | one training epoch with validation, Drive checkpoint upload, test-set evaluation and captioning |
+| Local Windows virtual environment (December 2026) | 3.13.13 | 2.11.0+cu128 | 5.27.1 | 12.8 | NVIDIA RTX 3060 Laptop | unit tests; test-set evaluation of the released model; training, resume and captioning on a small subset |
+| Original requirements, local Windows | 3.9.25 | 1.12.1+cu113 | 4.10.3 | 11.3 | NVIDIA RTX 3060 Laptop | test-set evaluation of the released model; checkpoint conversion |
+
+On a Colab L4 with the default settings (batch size 16), one epoch takes about 23 minutes: 16 minutes of training, 4 minutes of validation and the checkpoint upload. Evaluating the test set with both flag modes takes about 12 minutes. After one epoch the test scores with the predicted flag were BLEU-4 58.29 and CIDEr-D 122.12, and the classifier accuracy matched the released model (91.60%), as expected for a frozen classifier.
+
+The CUDA version refers to the PyTorch build, not the installed NVIDIA driver. `requirements.txt` gives lower bounds; each Colab run's `packages.txt` records the exact versions used.
+
+```bash
+git clone https://github.com/yakupgulcan/PromptCC.git
 cd PromptCC
-conda create -n PromptCC_env python=3.9
-conda activate PromptCC_env
-pip install -r requirements.txt
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+python -m pip install -r requirements.txt
+python -m pip install --no-build-isolation "clip @ git+https://github.com/openai/CLIP.git@d50d76daa670286dd6cacf3bcd80b5e4823fc8e1"
 ```
+
+CLIP is installed after the other requirements and without build isolation: its setup script needs `pkg_resources`, which setuptools 81 and later no longer include (`requirements.txt` keeps setuptools below 81).
+
+METEOR evaluation requires Java; check that `java -version` works before training or evaluation.
+
+### Training in Google Colab
+Open [PromptCC_Colab_Training.ipynb](PromptCC_Colab_Training.ipynb) in Colab, select a GPU runtime, edit the configuration cell and run all cells. The notebook only holds settings; the logic lives in this repository at the revision named by `REPO_REF`.
+
+Each run creates `PromptCC_Outputs/runs/<experiment>_seed<seed>_<time>/` in Google Drive:
+
+| File | Content |
+| --- | --- |
+| `run.json` | Code commit, all notebook settings, dataset source and SHA-256, seeds, environment, best validation scores, test scores and the evaluated checkpoint's checksum |
+| `packages.txt` | Installed Python packages |
+| `data.log`, `train.log`, `eval.log` | Complete output of each step |
+| `training_metrics.jsonl` | Validation scores, training loss and learning rate per epoch |
+| `checkpoints/` | Latest and best checkpoint |
+| `eval_results/<time>/` | `scores.json` and the generated captions for each flag mode |
+
+Notes:
+- The notebook downloads the authors' classifier weights (`cls_model.pth.tar`) and checks their SHA-256. The classifier stays frozen during training.
+- Captions come from the repository's `data/LEVIR_CC/LevirCCcaptions_v1.json` (with change flags); only the images are taken from the dataset ZIP.
+- `SEED` controls training. `DATA_SEED` controls caption sampling when the data files are built; keep it fixed so that runs with different seeds use identical data.
+- To resume, set `RESUME_CHECKPOINT` to the Drive path of an earlier `checkpoint_*.pth.tar` and `TOTAL_EPOCHS` to the total target. Random-number states are not restored, so a resumed run is not identical to an uninterrupted one.
+- To only evaluate a checkpoint, set `RUN_TRAINING = False` and `EVAL_CHECKPOINT`.
+- New `train.py` options can be passed through `EXTRA_TRAIN_ARGS` without editing the notebook.
+
+### Development workflow
+- `main` always holds a working baseline. Results that are reported come from a tag or commit on GitHub, never from uncommitted code (`run.json` records `uncommitted_changes`).
+- Pipeline changes go on their own branches, architecture changes on `arch/<idea>` branches. To train a branch in Colab, push it and set `REPO_REF` to its name or commit.
+- Run the unit tests before pushing: `python -m unittest discover -s tests`.
 
 ### Data preparation
-Firstly, download the image pairs of LEVIR_CC dataset from the [[Repository](https://github.com/Chen-Yang-Liu/RSICC)]. Extract images pairs and put them in `./data/LEVIR_CC/` as follows:
-```python
-./data/LEVIR_CC:
-                ├─LevirCCcaptions_v1.json (one new json file with changeflag, different from the old version from the above Download link)
-                ├─images
-                  ├─train
-                  │  ├─A
-                  │  ├─B
-                  ├─val
-                  │  ├─A
-                  │  ├─B
-                  ├─test
-                  │  ├─A
-                  │  ├─B
+Download the image pairs of the LEVIR-CC dataset from the [[Repository](https://github.com/Chen-Yang-Liu/RSICC)] and build the data files:
+```bash
+python create_input_files.py --images path/to/Levir_CC_dataset/images --output_folder ./data/LEVIR_CC
+```
+The captions default to `./data/LEVIR_CC/LevirCCcaptions_v1.json` (one new JSON file with change flags, different from the one in the dataset download). The authors also provide the resulting `.pkl` files on [[Hugging Face](https://huggingface.co/lcybuaa/PromptCC/tree/main)].
+
+### Pretrained models
+Download from [[Hugging Face](https://huggingface.co/lcybuaa/PromptCC/tree/main)]:
+- `cls_model.pth.tar` (needed for training) to `./checkpoints/classification_model/`;
+- `BEST_checkpoint_ViT-B_32.pth.tar` (the released caption model) to `./checkpoints/cap_model/`, then convert it in an environment with the original requirements (Python 3.9, torch 1.12.1, transformers 4.10.3):
+```bash
+python convert_legacy_checkpoint.py checkpoints/cap_model/BEST_checkpoint_ViT-B_32.pth.tar checkpoints/cap_model/published_ViT-B_32.pth.tar
 ```
 
-Then preprocess dataset as follows:
-```python
-python create_input_files.py
-```
-After that, you can find some resulted `.pkl` files in `./data/LEVIR_CC/`. 
-Of course, you can use our provided resulted `.pkl` files directly in [[Hugging face](https://huggingface.co/lcybuaa/PromptCC/tree/main)].
+Test-set scores of the released model (LEVIR-CC, beam size 3; the classifier's predicted change flag selects the prompt, as in Table I of the paper):
 
-### NOTE 
-Please modify the source code of 'CLIP' package, please modify CLIP.model.VisionTransformer.forward() like [[this](https://github.com/Chen-Yang-Liu/PromptCC/issues/3)].
+| | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | METEOR | ROUGE-L | CIDEr-D | Classifier accuracy |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Paper (Table I, Table VII) | 83.66 | 75.73 | 69.10 | 63.54 | 38.82 | 73.72 | 136.44 | 91.55 |
+| Original requirements, original checkpoint | 84.05 | 76.23 | 69.42 | 63.53 | 38.63 | 73.76 | 135.60 | 91.60 |
+| This fork, converted checkpoint | 84.05 | 76.23 | 69.42 | 63.54 | 38.61 | 73.75 | 135.59 | 91.60 |
 
+The data files built by `create_input_files.py` match the authors' test file on Hugging Face (same images, change flags and captions). Between the two environments the classifier's decisions are identical and 4 of 1929 captions differ, from floating-point differences in the newer libraries.
 
 ### Inference Demo
-You can download our pretrained model here: [[Hugging face](https://huggingface.co/lcybuaa/PromptCC/tree/main)]
-
-After downloaded the model, put `cls_model.pth.tar` in `./checkpoints/classification_model/` and put `BEST_checkpoint_ViT-B_32.pth.tar` in `./checkpoints/cap_model/`.
-
-Then, run a demo to get started as follows:
-```python
-python caption_beams.py
+```bash
+python caption_beams.py --checkpoint checkpoints/cap_model/published_ViT-B_32.pth.tar --image_path ./Example/A
 ```
 
 ### Train
-Make sure you performed the data preparation above. Then, start training as follows:
-```python
-python train.py
+```bash
+python train.py --data_folder ./data/LEVIR_CC --seed 123
 ```
 
 ### Evaluate
-```python
-python eval2.py
+```bash
+python eval2.py --checkpoint path/to/BEST_checkpoint_PromptCC_ViT_B_32.pth.tar --results_dir ./eval_results
 ```
+
 We recommend training 5 times to get an average score.
 
  **<font color="#000000">Note: </font>**

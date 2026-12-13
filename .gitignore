@@ -2,3 +2,10 @@
 *.pyc
 *.pkl
 *.jar
+!eval_func/meteor/meteor-1.5.jar
+__pycache__/
+eval_results/
+runs/
+*.download
+hs_err_pid*.log
+replay_pid*.log
