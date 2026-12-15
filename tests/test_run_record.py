@@ -24,6 +24,25 @@ class RunRecordTests(unittest.TestCase):
             self.assertEqual(training_summary(path),
                              {'epochs_completed': 3, 'best_epoch': 2, 'best_validation': {'Bleu_4': 0.6}})
 
+    def test_training_summary_of_a_resumed_run_keeps_the_earlier_best_epoch(self):
+        # The Colab case: resumed at epoch 10, best epoch 8, stopped at 13 without improvement.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'training_metrics.jsonl'
+            path.write_text(''.join(json.dumps({'epoch': epoch, 'metrics': {'Bleu_4': score},
+                                                'best_bleu4': 0.62, 'epochs_since_improvement': since}) + '\n'
+                                    for epoch, score, since in ((10, 0.59, 2), (11, 0.61, 3), (12, 0.60, 4), (13, 0.61, 5))))
+            self.assertEqual(training_summary(path),
+                             {'epochs_completed': 13, 'best_epoch': 8, 'best_validation': {'Bleu_4': 0.62}})
+
+    def test_training_summary_uses_the_counter_when_the_best_epoch_is_recorded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'training_metrics.jsonl'
+            path.write_text(''.join(json.dumps({'epoch': epoch, 'metrics': {'Bleu_4': score, 'CIDEr': 1.0},
+                                                'best_bleu4': best, 'epochs_since_improvement': since}) + '\n'
+                                    for epoch, score, best, since in ((1, 0.5, 0.5, 0), (2, 0.6, 0.6, 0), (3, 0.55, 0.6, 1))))
+            self.assertEqual(training_summary(path),
+                             {'epochs_completed': 3, 'best_epoch': 2, 'best_validation': {'Bleu_4': 0.6, 'CIDEr': 1.0}})
+
 
 class VerifiedDownloadTests(unittest.TestCase):
     def test_existing_verified_file_is_kept_and_mismatch_is_rejected(self):

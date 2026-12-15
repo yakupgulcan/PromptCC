@@ -182,9 +182,18 @@ def update_run(run_dir, **fields):
 
 
 def training_summary(metrics_path):
-    """Best-validation epoch and epoch count from training_metrics.jsonl."""
+    """Best-validation epoch and epoch count from training_metrics.jsonl.
+
+    A resumed run's file starts at the resume epoch, so its best epoch may come before
+    the first record. train.py's own counter gives that epoch; only its BLEU-4 is known then.
+    """
     import json
     records = [json.loads(line) for line in Path(metrics_path).read_text().splitlines() if line.strip()]
-    best = max(records, key=lambda r: r['metrics']['Bleu_4'])
-    return {'epochs_completed': records[-1]['epoch'], 'best_epoch': best['epoch'],
-            'best_validation': best['metrics']}
+    last = records[-1]
+    if 'epochs_since_improvement' not in last:
+        best = max(records, key=lambda r: r['metrics']['Bleu_4'])
+        return {'epochs_completed': last['epoch'], 'best_epoch': best['epoch'],
+                'best_validation': best['metrics']}
+    best_epoch = last['epoch'] - last['epochs_since_improvement']
+    best = next((r['metrics'] for r in records if r['epoch'] == best_epoch), {'Bleu_4': last['best_bleu4']})
+    return {'epochs_completed': last['epoch'], 'best_epoch': best_epoch, 'best_validation': best}
