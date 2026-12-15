@@ -4,7 +4,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
-from drive_checkpoints import DriveCheckpoints, checksum
+from drive_checkpoints import RETRIES, DriveCheckpoints, checksum
 
 
 class DriveCheckpointTests(unittest.TestCase):
@@ -35,6 +35,8 @@ class DriveCheckpointTests(unittest.TestCase):
                                                   'googleapiclient.http': http})
         self.modules.start()
         self.addCleanup(self.modules.stop)
+        self.sleep = patch('drive_checkpoints.time.sleep').start()
+        self.addCleanup(patch.stopall)
 
     def test_verified_upload_deletes_only_captured_previous_id(self):
         self.store.upload(self.path)
@@ -53,7 +55,25 @@ class DriveCheckpointTests(unittest.TestCase):
         self.files.create.return_value.next_chunk.side_effect = OSError('upload failed')
         with self.assertRaises(OSError):
             self.store.upload(self.path)
+        self.assertEqual(self.files.create.return_value.next_chunk.call_count, 1)
         self.files.delete.assert_not_called()
+
+    def test_lasting_connection_failure_stops_after_retries(self):
+        chunk = self.files.create.return_value.next_chunk
+        chunk.side_effect = ConnectionResetError('connection reset')
+        with self.assertRaises(ConnectionResetError):
+            self.store.upload(self.path)
+        self.assertEqual(chunk.call_count, RETRIES + 1)
+        self.files.delete.assert_not_called()
+
+    def test_upload_continues_after_timeout(self):
+        # The Colab failure: a read timed out near the end of a 2.2 GiB upload.
+        chunk = self.files.create.return_value.next_chunk
+        chunk.side_effect = [TimeoutError('The read operation timed out'), chunk.return_value]
+        self.store.upload(self.path)
+        self.assertEqual(chunk.call_count, 2)
+        self.sleep.assert_called_once()
+        self.files.delete.assert_called_once_with(fileId='previous')
 
     def test_changed_previous_file_is_not_deleted(self):
         self.files.get.return_value.execute.return_value['parents'] = ['other-folder']

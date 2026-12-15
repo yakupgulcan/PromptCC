@@ -2,12 +2,48 @@
 import hashlib
 import re
 from pathlib import Path
+import time
 import uuid
 
 BS = chr(92)  # backslash, for escaping Drive query strings
 # Colab shares one Drive API quota among its users; rate-limit errors are retried with
 # exponential backoff (up to a few minutes) instead of stopping the run.
 RETRIES = 8
+
+
+def network_errors():
+    """Connection failures (timeouts, resets) that the Google client does not retry itself.
+
+    Other errors, such as a missing local file, are raised at once.
+    """
+    import http.client
+    import ssl
+    errors = (TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException)
+    try:
+        from httplib2 import HttpLib2Error
+    except ImportError:
+        return errors
+    return errors + (HttpLib2Error,)
+
+
+def next_chunk(transfer):
+    """transfer.next_chunk with retries after connection failures.
+
+    num_retries only covers error responses from Drive. A timeout or reset raises at
+    once, but the transfer can continue from the last chunk the server confirmed.
+    """
+    failures = 0
+    while True:
+        try:
+            return transfer.next_chunk(num_retries=RETRIES)
+        except network_errors() as error:
+            failures += 1
+            if failures > RETRIES:
+                raise
+            wait = min(2 ** failures, 60)
+            print(f'\nDrive transfer interrupted ({type(error).__name__}: {error}); '
+                  f'retry {failures}/{RETRIES} in {wait} s', flush=True)
+            time.sleep(wait)
 
 
 def drive_service():
@@ -59,7 +95,7 @@ class DriveCheckpoints:
             fields='id,size,md5Checksum')
         uploaded = None
         while uploaded is None:
-            status, uploaded = request.next_chunk(num_retries=RETRIES)
+            status, uploaded = next_chunk(request)
             if status is not None:
                 print(f'\rDrive upload {path.name}: {status.progress():.0%}', end='', flush=True)
         print(f'\rVerifying Drive checkpoint: {path.name}', flush=True)
@@ -89,7 +125,7 @@ class DriveCheckpoints:
                                               chunksize=64 * 1024 * 1024)
                 done = False
                 while not done:
-                    _, done = transfer.next_chunk(num_retries=RETRIES)
+                    _, done = next_chunk(transfer)
             if temporary.stat().st_size != int(item['size']) or checksum(temporary) != item['md5Checksum']:
                 raise RuntimeError('Downloaded checkpoint failed verification.')
             temporary.replace(destination)
