@@ -1,10 +1,19 @@
+import socket
 import tempfile
 import unittest
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from drive_checkpoints import RETRIES, DriveCheckpoints, checksum
+from drive_checkpoints import RESPONSE_TIMEOUT, RETRIES, DriveCheckpoints, checksum, drive_service
+
+
+class HttpError(Exception):
+    """Stands in for googleapiclient.errors.HttpError."""
+    def __init__(self, status, reason):
+        super().__init__(f'{status} {reason}')
+        self.resp = SimpleNamespace(status=status)
+        self.content = ('{"error": {"errors": [{"reason": "%s"}]}}' % reason).encode()
 
 
 class DriveCheckpointTests(unittest.TestCase):
@@ -74,6 +83,39 @@ class DriveCheckpointTests(unittest.TestCase):
         self.assertEqual(chunk.call_count, 2)
         self.sleep.assert_called_once()
         self.files.delete.assert_called_once_with(fileId='previous')
+
+    def test_upload_continues_after_timeout_and_rate_limit(self):
+        # The second Colab failure: the request after the timeout hit the per-minute quota.
+        chunk = self.files.create.return_value.next_chunk
+        chunk.side_effect = [TimeoutError('The read operation timed out'), HttpError(403, 'rateLimitExceeded'),
+                             HttpError(429, 'rateLimitExceeded'), HttpError(503, 'backendError'), chunk.return_value]
+        self.store.upload(self.path)
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [2, 4, 8, 16])
+        self.files.delete.assert_called_once_with(fileId='previous')
+
+    def test_permanent_drive_errors_are_not_retried(self):
+        chunk = self.files.create.return_value.next_chunk
+        for status, reason in ((403, 'storageQuotaExceeded'), (403, 'insufficientPermissions'), (404, 'notFound')):
+            with self.subTest(reason=reason):
+                chunk.reset_mock()
+                chunk.side_effect = HttpError(status, reason)
+                with self.assertRaises(HttpError):
+                    self.store.upload(self.path)
+                self.assertEqual(chunk.call_count, 1)
+        self.files.delete.assert_not_called()
+
+    def test_service_is_built_with_the_longer_timeout_only(self):
+        seen = []
+        discovery = ModuleType('googleapiclient.discovery')
+        discovery.build = lambda *args, **kwargs: seen.append(socket.getdefaulttimeout())
+        google, auth = ModuleType('google'), ModuleType('google.auth')
+        google.auth = auth
+        auth.default = lambda scopes: (None, None)
+        before = socket.getdefaulttimeout()
+        with patch.dict('sys.modules', {'google': google, 'google.auth': auth, 'googleapiclient.discovery': discovery}):
+            drive_service()
+        self.assertEqual(seen, [RESPONSE_TIMEOUT])
+        self.assertEqual(socket.getdefaulttimeout(), before)
 
     def test_changed_previous_file_is_not_deleted(self):
         self.files.get.return_value.execute.return_value['parents'] = ['other-folder']

@@ -9,37 +9,47 @@ BS = chr(92)  # backslash, for escaping Drive query strings
 # Colab shares one Drive API quota among its users; rate-limit errors are retried with
 # exponential backoff (up to a few minutes) instead of stopping the run.
 RETRIES = 8
+# The Google client waits 60 s for a response by default. Drive has needed longer to answer
+# the last chunk of a 2.2 GiB checkpoint.
+RESPONSE_TIMEOUT = 300
 
 
-def network_errors():
-    """Connection failures (timeouts, resets) that the Google client does not retry itself.
-
-    Other errors, such as a missing local file, are raised at once.
-    """
+def is_temporary(error):
+    """Connection failures, server errors and rate limits; not full storage or missing access."""
     import http.client
     import ssl
-    errors = (TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException)
+    if isinstance(error, (TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException)):
+        return True
     try:
         from httplib2 import HttpLib2Error
+        if isinstance(error, HttpLib2Error):
+            return True
     except ImportError:
-        return errors
-    return errors + (HttpLib2Error,)
+        pass
+    # googleapiclient.errors.HttpError carries the response and its JSON body.
+    status = getattr(getattr(error, 'resp', None), 'status', None)
+    if status is None:
+        return False
+    status = int(status)
+    # Drive reports rate limits as 403 with the reason rateLimitExceeded or userRateLimitExceeded.
+    return status == 429 or status >= 500 or (status == 403 and b'ratelimitexceeded' in error.content.lower())
 
 
 def next_chunk(transfer):
-    """transfer.next_chunk with retries after connection failures.
+    """transfer.next_chunk with retries after temporary failures (about 4 minutes in total).
 
-    num_retries only covers error responses from Drive. A timeout or reset raises at
-    once, but the transfer can continue from the last chunk the server confirmed.
+    The Google client's own num_retries is not used: it skips connection failures and the
+    request that asks Drive where an interrupted upload stopped. Calling next_chunk again
+    makes that request and continues from the last chunk Drive confirmed.
     """
     failures = 0
     while True:
         try:
-            return transfer.next_chunk(num_retries=RETRIES)
-        except network_errors() as error:
-            failures += 1
-            if failures > RETRIES:
+            return transfer.next_chunk()
+        except Exception as error:
+            if not is_temporary(error) or failures == RETRIES:
                 raise
+            failures += 1
             wait = min(2 ** failures, 60)
             print(f'\nDrive transfer interrupted ({type(error).__name__}: {error}); '
                   f'retry {failures}/{RETRIES} in {wait} s', flush=True)
@@ -47,10 +57,17 @@ def next_chunk(transfer):
 
 
 def drive_service():
+    import socket
     import google.auth
     from googleapiclient.discovery import build
     credentials, _ = google.auth.default(scopes=['https://www.googleapis.com/auth/drive'])
-    return build('drive', 'v3', credentials=credentials, cache_discovery=False)
+    # The client takes its timeout from the socket default while it is built.
+    previous = socket.getdefaulttimeout()
+    socket.setdefaulttimeout(RESPONSE_TIMEOUT)
+    try:
+        return build('drive', 'v3', credentials=credentials, cache_discovery=False)
+    finally:
+        socket.setdefaulttimeout(previous)
 
 
 def checksum(path):
